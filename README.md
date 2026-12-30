@@ -1,4 +1,4 @@
-# YouTube Automation Studio — Go v1.0.0
+# YouTube Automation Studio — Go v1.1.0
 
 เว็บแอปที่รันบนเครื่องของคุณเอง ใช้เปลี่ยนไอเดียเป็นวิดีโอ แล้วอัปโหลดขึ้น YouTube — เวอร์ชัน **Go** คอมไพล์เป็นไฟล์เดียว (single binary, Pure Go ไม่ต้องใช้ CGO) ไม่ต้องติดตั้ง Python หรือ Node.js
 
@@ -13,6 +13,7 @@
 - อัปโหลดขึ้น YouTube แบบ chunked resumable (2 MB) พร้อม retry/backoff
 - ดูสถิติช่องและ YouTube Analytics ย้อนหลัง 28 วัน
 - จัดการหลายช่องแยกกันด้วย workspaces, ดูความคืบหน้าแบบเรียลไทม์ผ่าน SSE
+- **ใหม่ใน v1.1.0 (โมดูล V4–V7):** ดาวน์โหลด Review ZIP pack (วิดีโอ ซับไตเติล thumbnail `metadata.json` `social_copy.md` และ `manifest.json` พร้อม SHA-256), วางแผน storyboard ด้วย **Ollama ในเครื่อง** (ไม่เสียค่า API), และ **MCP server** ให้ AI agent สั่งงาน Studio ผ่าน stdio
 
 ## สารบัญ
 
@@ -26,7 +27,8 @@
 8. [แก้ปัญหาที่พบบ่อย](#8-แก้ปัญหาที่พบบ่อย)
 9. [ความปลอดภัย](#9-ความปลอดภัย)
 10. [สำหรับนักพัฒนา](#10-สำหรับนักพัฒนา)
-11. [ผลทดสอบจริง](#11-ผลทดสอบจริง)
+11. [Review ZIP, Ollama และ MCP server (v1.1.0)](#11-review-zip-ollama-และ-mcp-server-v110)
+12. [ผลทดสอบจริง](#12-ผลทดสอบจริง)
 
 ## 1. สิ่งที่ต้องเตรียม
 
@@ -128,16 +130,60 @@ CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o youtube-automation-studio .
 | `providers.go` | OpenRouter, ElevenLabs, OAuth2 PKCE, chunked upload, Analytics |
 | `media.go` | FFmpeg/FFprobe, ซับไตเติล `.srt` และ burn-in |
 | `security.go` | `TRUSTED_HOSTS`, token check แบบ constant-time, workspace sanitizer |
+| `export.go` | Review ZIP pack + `GET /api/project/{pid}/export` (v1.1.0) |
+| `ollama.go` | Ollama client สำหรับ storyboard ในเครื่อง (v1.1.0) |
+| `mcp.go` | MCP stdio server สำหรับ AI agent (v1.1.0) |
 | `main_test.go` | ชุดทดสอบยูนิต 7 รายการ |
 | `assets/index.html` | หน้าเว็บ UI ที่ฝังลงใน binary |
 | `readme_go_v1_0_0_th.md` | คู่มือภาษาไทยฉบับละเอียดเดิม |
 
-ตัวแปรสภาพแวดล้อมหลัก: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `ELEVENLABS_VOICE_ID`, `YOUTUBE_API_KEY`, `YOUTUBE_CHANNEL_ID`, `STUDIO_PORT` (ค่าเริ่มต้น 5077), `STUDIO_DATA`, `STUDIO_API_TOKEN`, `TRUSTED_HOSTS`, `FFMPEG_PATH`, `FFPROBE_PATH`
+ตัวแปรสภาพแวดล้อมหลัก: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `ELEVENLABS_VOICE_ID`, `YOUTUBE_API_KEY`, `YOUTUBE_CHANNEL_ID`, `STUDIO_PORT` (ค่าเริ่มต้น 5077), `STUDIO_DATA`, `STUDIO_API_TOKEN`, `TRUSTED_HOSTS`, `FFMPEG_PATH`, `FFPROBE_PATH`, `OLLAMA_HOST` (ค่าเริ่มต้น `http://127.0.0.1:11434`), `OLLAMA_MODEL` (ค่าเริ่มต้น `llama3.2`)
 
-API หลัก: `GET /api/state`, `GET /api/events` (SSE), `POST /api/estimate`, `POST /api/plan`, `POST /api/connect`, `GET /api/channel`, `GET /api/analytics`, `GET/POST /api/workspaces`
+API หลัก: `GET /api/state`, `GET /api/events` (SSE), `POST /api/estimate`, `POST /api/plan`, `POST /api/connect`, `GET /api/channel`, `GET /api/analytics`, `GET/POST /api/workspaces`, `GET /api/project/{pid}/export` (ดาวน์โหลด Review ZIP)
 
-## 11. ผลทดสอบจริง
+## 11. Review ZIP, Ollama และ MCP server (v1.1.0)
+
+### Review ZIP export
+
+ดาวน์โหลดแพ็กตรวจงานของโปรเจกต์เป็นไฟล์ ZIP เดียว:
+
+```text
+GET /api/project/{pid}/export   →   review_{pid}.zip
+```
+
+ใน ZIP มีวิดีโอหลัก (`video_16x9.mp4` ถ้าสร้างเสร็จแล้ว), ซับไตเติล (`subtitles/final.srt`), thumbnail รายซีน, `metadata.json`, `social_copy.md` (ข้อความพร้อมโพสต์ YouTube / Facebook / TikTok) และ `manifest.json` พร้อมขนาดไฟล์และ SHA-256 ของทุกไฟล์ ไฟล์ที่ยังไม่มี (เช่น ยังไม่ render) จะถูกข้ามไป
+
+### Ollama storyboard ในเครื่อง
+
+วางแผน storyboard ด้วยโมเดล Ollama ที่รันในเครื่องตัวเอง ไม่เสียค่า API: ติดตั้ง [Ollama](https://ollama.com) แล้วดึงโมเดล เช่น `ollama pull llama3.2` ตั้งค่าเพิ่มได้ด้วย `OLLAMA_HOST` และ `OLLAMA_MODEL` ใน `.env` จากนั้นสั่งผ่าน MCP tool `studio_create_plan` โดยใส่ `"provider": "ollama"` (ดูด้านล่าง) คุณภาพ storyboard ขึ้นกับโมเดลในเครื่อง และยังต้องใช้ OpenRouter สำหรับสร้างวิดีโอ/เสียงเหมือนเดิม
+
+### MCP server สำหรับ AI agent
+
+รัน binary ด้วย flag `--mcp` จะเปิด MCP server แบบ stdio (JSON-RPC 2.0) แทนเว็บเซิร์ฟเวอร์ ให้ AI agent เช่น Claude Desktop หรือ Gemini CLI สั่งงาน Studio ได้โดยตรง:
+
+```bash
+./youtube-automation-studio --mcp
+```
+
+ตัวอย่าง config ของ MCP client (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "youtube-automation-studio": {
+      "command": "/path/to/youtube-automation-studio",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+Tools ที่มี: `studio_list_projects` (ดูรายการโปรเจกต์ กรองตาม state ได้), `studio_estimate_cost` (ประเมินค่าใช้จ่าย USD), `studio_create_plan` (สร้าง storyboard ผ่าน Ollama ในเครื่องหรือ OpenRouter), `studio_export_pack` (สร้าง Review ZIP ลงดิสก์ที่ `STUDIO_DATA/exports/`)
+
+## 12. ผลทดสอบจริง
 
 ทดสอบ 30 ธันวาคม 2026 บน Linux x86_64 (local เท่านั้น ไม่ใส่ API key จริง): `go vet` สะอาด, `go test ./...` ผ่าน 7/7, build binary เดี่ยว static ประมาณ 15 MB, รันจริง `GET /` 200, `GET /api/state` 200, `POST /api/estimate` 200
+
+ทดสอบ v1.1.0 เพิ่มเติมวันเดียวกัน: `go vet` สะอาด, เทสต์เดิมผ่าน 7/7, build ผ่าน, export route ตอบ 200 พร้อม ZIP ที่มี `metadata.json`/`social_copy.md`/`manifest.json` (โปรเจกต์ไม่มีอยู่ตอบ 404), MCP `initialize`/`tools/list`/`ping` และ tools ทั้ง 4 ตัวตอบถูกต้อง, `studio_create_plan` แบบ Ollama ทดสอบกับ mock Ollama server แล้วบันทึกโปรเจกต์พร้อมซีนครบ และเมื่อไม่มี Ollama รันอยู่จะตอบ error กลับโดยไม่ crash (ยังไม่ได้ทดสอบกับ Ollama จริง)
 
 > หมายเหตุ: ขั้นตอน Google Cloud ในข้อ 3–4 และตัวเลขโควตาเรียบเรียงจากคู่มือต้นฉบับ/คู่มือเดิมของเวอร์ชันนี้ ยังไม่ได้ทดสอบเชื่อมต่อช่อง YouTube จริงด้วยบัญชีจริง

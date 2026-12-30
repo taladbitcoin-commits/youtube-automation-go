@@ -95,6 +95,14 @@ func main() {
 		log.Fatal(err)
 	}
 
+	// MCP stdio server mode for AI agents (no HTTP server, no workers)
+	if len(os.Args) > 1 && os.Args[1] == "--mcp" {
+		if err := RunMCPServer(st); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -102,6 +110,9 @@ func main() {
 	go st.Worker(ctx, "upload")
 
 	mux := http.NewServeMux()
+
+	// Review ZIP export pack download
+	RegisterExportRoute(mux, st)
 
 	// Embedded UI (with optional templates/index.html disk override)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
@@ -446,7 +457,7 @@ func main() {
 		_ = srv.Shutdown(shutCtx)
 	}()
 
-	fmt.Printf("YouTube Automation Studio (Go v1.0.0) listening on http://localhost:%s\n", port)
+	fmt.Printf("YouTube Automation Studio (Go v1.1.0) listening on http://localhost:%s\n", port)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
